@@ -80,11 +80,18 @@ def condition_ids() -> list[str]:
 
 
 def fetch_gamma(batch: int = 20) -> None:
-    ids = condition_ids()
+    cache = RAW / "condition_ids.txt"  # the scan reads every order-book file, so keep its result
+    if cache.exists():
+        ids = cache.read_text().split()
+    else:
+        ids = condition_ids()
+        cache.write_text("\n".join(ids))
     print(f"{len(ids)} condition IDs in the Polymarket files")
     out: list[dict] = []
     for i in range(0, len(ids), batch):
-        params = [("condition_ids", c) for c in ids[i : i + batch]] + [("limit", str(batch))]
+        # Gamma leaves settled markets out unless closed=true is asked for
+        params = [("condition_ids", c) for c in ids[i : i + batch]]
+        params += [("closed", "true"), ("limit", str(batch))]
         r = requests.get(GAMMA_URL, params=params, timeout=30)
         r.raise_for_status()
         out.extend(r.json())
