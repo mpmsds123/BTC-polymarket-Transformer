@@ -144,6 +144,9 @@ def fetch_coinbase(start: str, end: str) -> None:
 
     resume_ms = None
     if dest.exists() and not done_marker.exists():
+        data = dest.read_bytes()
+        if data and not data.endswith(b"\n"):  # killed mid-write: drop the partial last row
+            dest.write_bytes(data[: data.rfind(b"\n") + 1])
         with open(dest) as f:
             next(f, None)
             stamps = [int(line.split(",", 1)[0]) for line in f if line.strip()]

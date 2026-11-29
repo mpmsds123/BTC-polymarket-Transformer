@@ -65,7 +65,7 @@ def test_coinbase_resume(tmp_path, monkeypatch) -> None:
     fetch.fetch_coinbase("2026-11-01", "2026-11-02")
     full = (tmp_path / "coinbase_btc_usd.csv").read_text().splitlines()
     (tmp_path / "coinbase_btc_usd.done").unlink()
-    (tmp_path / "coinbase_btc_usd.csv").write_text("\n".join(full[:7001]) + "\n")  # cut short
+    (tmp_path / "coinbase_btc_usd.csv").write_text("\n".join(full[:7001]) + "\n" + full[7001][:9])  # cut mid-row
     fetch.fetch_coinbase("2026-11-01", "2026-11-02")
     resumed = (tmp_path / "coinbase_btc_usd.csv").read_text().splitlines()
     assert sorted(resumed[1:]) == sorted(full[1:])
