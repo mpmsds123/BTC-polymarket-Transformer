@@ -42,6 +42,7 @@ WORK = Path("data/work")
 SLUG_PREFIX = "btc-updown-5m-"
 WINDOW_S = 300
 CB_CARRY_S = 120
+MIN_FREE_GB = 4  # below this, processed raw files are removed (see _free_disk_if_needed)
 
 
 def _as_list(value: object) -> list:
@@ -146,7 +147,9 @@ def write_events(token_day: dict[str, tuple[int, str]]) -> int:
     """token_day: raw Up token -> (short id, day of its contract)."""
     out = DayWriter("poly_events.csv.gz", ["ts_ms", "seq", "token", "kind", "side", "price", "size"])
     n = seq = 0
+    done: list[Path] = []
     for path in sorted(POLY.glob("*/BTC_clob.jsonl.gz")):
+        _free_disk_if_needed(done)
         with gzip.open(path, "rt") as f:
             for line in f:
                 raw = loads(line).get("raw")
@@ -180,8 +183,22 @@ def write_events(token_day: dict[str, tuple[int, str]]) -> int:
                         seq += 1
                         out.row(day, [ts, seq, tid, "T", "", m["price"], m["size"]])
                         n += 1
+        done.append(path)
+        print(f"  {path.parent.name}: {n:,} events so far")
     out.close()
     return n
+
+
+def _free_disk_if_needed(done: list[Path]) -> None:
+    """Safety valve for small servers: below MIN_FREE_GB, delete raw order-book files of
+    days already processed, except the most recent one (a contract's events can sit in the
+    previous day's file). The raw files are a public download and can be fetched again."""
+    if shutil.disk_usage(WORK).free >= MIN_FREE_GB * 1e9:
+        return
+    for old in done[:-1]:
+        if old.exists():
+            old.unlink()
+            print(f"  low disk: deleted processed raw file {old.parent.name}/{old.name}")
 
 
 def write_coinbase(days: set[str]) -> int:
