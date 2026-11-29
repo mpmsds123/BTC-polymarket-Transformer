@@ -1,0 +1,102 @@
+"""End-to-end checks on a fake market: prepare -> C++ replay -> evaluate.
+
+1. The replay's midpoint equals the midpoint actually quoted at every second.
+2. No look-ahead: deleting every event at or after a cutoff leaves every feature row up to
+   that cutoff unchanged.
+3. Outcomes from Gamma and from the Chainlink feed agree, and the Down token is filtered out.
+4. The evaluation runs and, on a market built to lag, the Coinbase model beats the book.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+REPLAY = REPO / "build" / "replay"
+sys.path.insert(0, str(REPO / "tests"))
+from make_synthetic import make  # noqa: E402
+
+
+def run(args: list[str], cwd: Path) -> str:
+    env = {**os.environ, "PYTHONPATH": str(REPO)}
+    out = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr + out.stdout
+    return out.stdout + out.stderr
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    if not REPLAY.exists():
+        run(["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release"], REPO)
+        run(["cmake", "--build", "build", "-j"], REPO)
+    root = tmp_path_factory.mktemp("market")
+    make(root)
+    log = run([sys.executable, "-m", "pipeline.prepare"], root)
+    (root / "prepare.log").write_text(log)
+    run([sys.executable, "-m", "pipeline.features"], root)
+    return root
+
+
+def test_contracts_and_outcome_check(world: Path) -> None:
+    log = (world / "prepare.log").read_text()
+    contracts = pd.read_csv(world / "data/work/contracts.csv")
+    assert len(contracts) == 6 * 4 * 12
+    assert "agreement: 288/288 (100.0%)" in log
+    days = sorted((world / "data/work/days").iterdir())
+    assert len(days) == 6
+    events = pd.concat(pd.read_csv(d / "poly_events.csv") for d in days)
+    assert set(events["token"]) <= set(contracts["up_token"])  # Down token dropped
+
+
+def test_book_matches_quotes(world: Path) -> None:
+    f = pd.read_csv(world / "data/work/features.csv")
+    truth = pd.read_csv(world / "truth_mid.csv").sort_values("ts_ms")
+    ids = pd.read_csv(world / "data/work/contracts.csv")  # short ids replace raw tokens
+    assert ids["window_start_s"].is_unique
+    f["sample_ms"] = (f["window_start_s"] + f["t"]) * 1000
+    checked = 0
+    for ws, g in f.groupby("window_start_s"):
+        q = truth[truth["window_start_s"] == ws]
+        idx = np.searchsorted(q["ts_ms"].to_numpy(), g["sample_ms"].to_numpy(), side="left") - 1
+        expected = q["mid"].to_numpy()[idx]
+        assert np.allclose(g["poly_mid"].to_numpy(), expected, atol=1e-9), ws
+        checked += len(g)
+    assert checked == 288 * 240
+
+
+def test_no_look_ahead(world: Path, tmp_path: Path) -> None:
+    w = sorted((world / "data/work/days").iterdir())[2]  # a middle day
+    contracts = pd.read_csv(w / "contracts.csv")
+    cut_ms = (int(contracts["window_start_s"].iloc[20]) + 137) * 1000 + 250
+    for name in ("poly_events.csv", "cb_trades.csv"):
+        df = pd.read_csv(w / name, dtype=str)
+        df[df["ts_ms"].astype(np.int64) < cut_ms].to_csv(tmp_path / name, index=False)
+    run(
+        [str(REPLAY), str(w / "contracts.csv"), str(tmp_path / "poly_events.csv")]
+        + [str(tmp_path / "cb_trades.csv"), str(tmp_path / "features.csv")],
+        tmp_path,
+    )
+    full = pd.read_csv(w / "features.csv")
+    cut = pd.read_csv(tmp_path / "features.csv")
+    keep = (full["window_start_s"] + full["t"]) * 1000 <= cut_ms
+    assert keep.sum() > 20 * 240
+    # Rows after the cut are empty in the cut run, so integer columns load as float there.
+    pd.testing.assert_frame_equal(
+        full[keep].reset_index(drop=True), cut[keep].reset_index(drop=True), check_dtype=False
+    )
+
+
+def test_evaluation_runs(world: Path) -> None:
+    out = run([sys.executable, "-m", "pipeline.evaluate", "--test-days", "2"], world)
+    assert "book + CB" in out
+    summary = json.loads((world / "results/summary.json").read_text())
+    gap = summary["log_loss_gaps"]["book + CB vs market"]
+    assert gap["hi95"] < 0  # built-in lag: fresh Coinbase prices must help here
