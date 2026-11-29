@@ -55,3 +55,17 @@ def test_condition_id_scan(tmp_path, monkeypatch) -> None:
         f.write("\n".join(json.dumps(x) for x in frames) + "\n")
     monkeypatch.setattr(fetch, "POLY", tmp_path)
     assert fetch.condition_ids() == [cid]
+
+
+def test_coinbase_resume(tmp_path, monkeypatch) -> None:
+    """An interrupted download resumes below its oldest saved trade: same rows as a clean run."""
+    monkeypatch.setattr(fetch, "_cb_get", fake_get)
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    monkeypatch.setattr(fetch, "RAW", tmp_path)
+    fetch.fetch_coinbase("2026-11-01", "2026-11-02")
+    full = (tmp_path / "coinbase_btc_usd.csv").read_text().splitlines()
+    (tmp_path / "coinbase_btc_usd.done").unlink()
+    (tmp_path / "coinbase_btc_usd.csv").write_text("\n".join(full[:7001]) + "\n")  # cut short
+    fetch.fetch_coinbase("2026-11-01", "2026-11-02")
+    resumed = (tmp_path / "coinbase_btc_usd.csv").read_text().splitlines()
+    assert sorted(resumed[1:]) == sorted(full[1:])

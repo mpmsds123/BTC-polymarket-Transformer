@@ -19,8 +19,8 @@ if ! ls data/raw/hf/data/*/BTC_clob.jsonl.gz >/dev/null 2>&1; then
   exit 1
 fi
 python3 -m pipeline.fetch gamma
-if [ -s data/raw/coinbase_btc_usd.csv ]; then
-  echo "have data/raw/coinbase_btc_usd.csv (delete it to download again)"
+if [ -f data/raw/coinbase_btc_usd.done ]; then
+  echo "have data/raw/coinbase_btc_usd.csv (delete it and its .done file to download again)"
 else
   python3 -m pipeline.fetch coinbase --start "$START" --end "$END"
 fi

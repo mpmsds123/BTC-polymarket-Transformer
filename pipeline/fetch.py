@@ -129,23 +129,43 @@ def _first_id_at_or_after(session: requests.Session, target_ms: int, latest: int
 
 
 def fetch_coinbase(start: str, end: str) -> None:
+    """Pages backwards from the end of the range. If an unfinished file exists (no .done
+    marker), it resumes below the oldest trade already saved instead of starting over."""
     t0 = int(datetime.fromisoformat(start).replace(tzinfo=timezone.utc).timestamp() * 1000)
     t1 = int(
         (datetime.fromisoformat(end) + timedelta(days=1)).replace(tzinfo=timezone.utc).timestamp()
         * 1000
     )
+    dest = RAW / "coinbase_btc_usd.csv"
+    done_marker = RAW / "coinbase_btc_usd.done"
     s = requests.Session()
     latest = int(_cb_get(s, None, 1)[0]["trade_id"])
     first = _first_id_at_or_after(s, t0, latest)
-    stop = _first_id_at_or_after(s, t1, latest)  # first trade after the range
-    print(f"Coinbase trade ids {first}..{stop - 1} ({stop - first:,} trades)")
 
-    dest = RAW / "coinbase_btc_usd.csv"
-    with open(dest, "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["ts_ms", "price", "size", "taker_sign"])
-        after = stop
+    resume_ms = None
+    if dest.exists() and not done_marker.exists():
+        with open(dest) as f:
+            next(f, None)
+            stamps = [int(line.split(",", 1)[0]) for line in f if line.strip()]
+        resume_ms = min(stamps) if stamps else None
+    if resume_ms is not None:
+        # Trades are numbered in time order, so every id below the first trade at the oldest
+        # saved timestamp is older than everything already in the file: no gap, no repeat.
+        after = _first_id_at_or_after(s, resume_ms, latest)
+        n = len(stamps)
+        mode = "a"
+        print(f"resuming below {datetime.fromtimestamp(resume_ms / 1000, tz=timezone.utc)}"
+              f" with {n:,} trades already saved")
+    else:
+        after = _first_id_at_or_after(s, t1, latest)  # first trade after the range
         n = 0
+        mode = "w"
+    print(f"Coinbase trade ids {first}..{after - 1} ({after - first:,} trades to fetch)")
+
+    with open(dest, mode, newline="") as f:
+        w = csv.writer(f)
+        if mode == "w":
+            w.writerow(["ts_ms", "price", "size", "taker_sign"])
         while after > first:
             page = _cb_get(s, after, 1000)
             if not page:
@@ -158,9 +178,10 @@ def fetch_coinbase(start: str, end: str) -> None:
                 w.writerow([_ts_ms(tr["time"]), tr["price"], tr["size"], taker])
                 n += 1
             after = int(page[-1]["trade_id"])
-            if n and n % 200_000 < 1000:
+            if n % 200_000 < 1000:
                 print(f"  {n:,} trades")
             time.sleep(0.11)
+    done_marker.write_text(f"{start} {end} {n}\n")
     print(f"saved {n:,} trades to {dest}")
 
 
