@@ -4,7 +4,7 @@
 
 data/work/contracts.csv                  every contract: window_start_s, up_token, outcome_up
 data/work/days/<day>/contracts.csv       the contracts whose window opens that UTC day
-data/work/days/<day>/poly_events.csv     ts_ms, seq, token, kind, side, price, size ("Up" only)
+data/work/days/<day>/poly_events.csv.gz  ts_ms, seq, token, kind, side, price, size ("Up" only)
 data/work/days/<day>/cb_trades.csv       ts_ms, price, size, taker_sign
 
 One folder per day keeps the replay's memory to one day of events. Every Polymarket event
@@ -24,6 +24,13 @@ from __future__ import annotations
 import csv
 import gzip
 import json
+
+try:  # several times faster on the large Polymarket files; optional
+    import orjson
+
+    loads = orjson.loads
+except ImportError:
+    loads = json.loads
 import shutil
 from bisect import bisect_right
 from datetime import datetime, timezone
@@ -72,10 +79,10 @@ def chainlink_outcomes(windows: list[int]) -> dict[int, int]:
     for path in sorted(POLY.glob("*/BTC_rtds.jsonl.gz")):
         with gzip.open(path, "rt") as f:
             for line in f:
-                raw = json.loads(line).get("raw")
+                raw = loads(line).get("raw")
                 if not raw:
                     continue
-                msg = json.loads(raw)
+                msg = loads(raw)
                 topic = msg.get("topic")
                 target = (
                     spot
@@ -116,7 +123,11 @@ class DayWriter:
         if day not in self.writers:
             d = WORK / "days" / day
             d.mkdir(parents=True, exist_ok=True)
-            fh = open(d / self.name, "w", newline="")
+            fh = (
+                gzip.open(d / self.name, "wt", compresslevel=1, newline="")
+                if self.name.endswith(".gz")
+                else open(d / self.name, "w", newline="")
+            )
             self.files[day] = fh
             self.writers[day] = csv.writer(fh)
             self.writers[day].writerow(self.header)
@@ -133,15 +144,15 @@ def _day(ts_s: float) -> str:
 
 def write_events(token_day: dict[str, tuple[int, str]]) -> int:
     """token_day: raw Up token -> (short id, day of its contract)."""
-    out = DayWriter("poly_events.csv", ["ts_ms", "seq", "token", "kind", "side", "price", "size"])
+    out = DayWriter("poly_events.csv.gz", ["ts_ms", "seq", "token", "kind", "side", "price", "size"])
     n = seq = 0
     for path in sorted(POLY.glob("*/BTC_clob.jsonl.gz")):
         with gzip.open(path, "rt") as f:
             for line in f:
-                raw = json.loads(line).get("raw")
+                raw = loads(line).get("raw")
                 if not raw:
                     continue
-                msg = json.loads(raw)
+                msg = loads(raw)
                 for m in msg if isinstance(msg, list) else [msg]:
                     if not isinstance(m, dict) or m.get("timestamp") is None:
                         continue

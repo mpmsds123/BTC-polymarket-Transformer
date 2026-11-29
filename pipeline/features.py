@@ -25,14 +25,23 @@ def main() -> None:
         raise SystemExit("build the replay first: cmake -S . -B build && cmake --build build")
     parts = []
     for day in sorted((WORK / "days").iterdir()):
-        files = [day / n for n in ("contracts.csv", "poly_events.csv", "cb_trades.csv")]
-        if not all(f.exists() for f in files):
+        contracts, events, cb = (
+            day / n for n in ("contracts.csv", "poly_events.csv.gz", "cb_trades.csv")
+        )
+        if not all(f.exists() for f in (contracts, events, cb)):
             print(f"skip {day.name}: missing input")
             continue
         out = day / "features.csv"
+        # The event file stays compressed on disk; gzip streams it into the replay.
+        unzip = subprocess.Popen(["gzip", "-dc", str(events)], stdout=subprocess.PIPE)
         subprocess.run(
-            [str(REPLAY), *map(str, files), str(out), str(a.last_second)], check=True
+            [str(REPLAY), str(contracts), "-", str(cb), str(out), str(a.last_second)],
+            stdin=unzip.stdout,
+            check=True,
         )
+        unzip.stdout.close()
+        if unzip.wait() != 0:
+            raise SystemExit(f"gzip failed on {events}")
         parts.append(pd.read_csv(out))
         print(f"{day.name}: {len(parts[-1]) // a.last_second} contracts")
     pd.concat(parts).to_csv(WORK / "features.csv", index=False)

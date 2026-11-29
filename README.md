@@ -35,7 +35,7 @@ Coinbase REST (every trade)┘                                 │
 | Book | Full L2 book per token; snapshots replace, `size = 0` deletes a level | Polymarket sends total size per level, not deltas |
 | No look-ahead | A row at second *t* uses only events stamped strictly before window start + *t* | Tested: deleting every event after a cutoff leaves all earlier rows identical |
 | Coinbase side | Coinbase reports the maker's side; the taker's side is the opposite | Signed flow must be the aggressor's direction |
-| Memory | One folder per UTC day; events routed by token, so no contract is split at midnight | A small server holds one day at a time |
+| Memory | One folder per UTC day, events routed by token (no contract split at midnight); event files stay gzip-compressed and stream into the replay through a 30 s reorder buffer, with late arrivals counted | One raw day is ~3.75 GB compressed; the replay runs in megabytes on a 2 GB server |
 | Split | Train on earlier days, test on the last days only | Shuffled splits leak the regime of the test days |
 
 ## Models (scored at t = 240 s, 60 s before expiry)

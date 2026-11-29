@@ -20,6 +20,7 @@ import csv
 import gzip
 import json
 import os
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -64,18 +65,17 @@ def fetch_polymarket(start: str, end: str) -> None:
 # ---------------------------------------------------------------- Gamma market metadata
 
 
+MARKET_ID = re.compile(r'market\\?"\s*:\s*\\?"(0x[0-9a-fA-F]{64})')
+
+
 def condition_ids() -> list[str]:
+    """Every market (condition ID) mentioned in the downloaded order-book files."""
     seen: set[str] = set()
     for path in sorted(POLY.glob("*/BTC_clob.jsonl.gz")):
         with gzip.open(path, "rt") as f:
             for line in f:
-                raw = json.loads(line).get("raw")
-                if not raw:
-                    continue
-                msg = json.loads(raw)
-                for m in msg if isinstance(msg, list) else [msg]:
-                    if isinstance(m, dict) and m.get("market"):
-                        seen.add(m["market"])
+                seen.update(MARKET_ID.findall(line))
+        print(f"  scanned {path.parent.name}: {len(seen)} markets so far")
     return sorted(seen)
 
 

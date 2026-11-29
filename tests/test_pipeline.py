@@ -52,7 +52,7 @@ def test_contracts_and_outcome_check(world: Path) -> None:
     assert "agreement: 288/288 (100.0%)" in log
     days = sorted((world / "data/work/days").iterdir())
     assert len(days) == 6
-    events = pd.concat(pd.read_csv(d / "poly_events.csv") for d in days)
+    events = pd.concat(pd.read_csv(d / "poly_events.csv.gz") for d in days)
     assert set(events["token"]) <= set(contracts["up_token"])  # Down token dropped
 
 
@@ -76,8 +76,8 @@ def test_no_look_ahead(world: Path, tmp_path: Path) -> None:
     w = sorted((world / "data/work/days").iterdir())[2]  # a middle day
     contracts = pd.read_csv(w / "contracts.csv")
     cut_ms = (int(contracts["window_start_s"].iloc[20]) + 137) * 1000 + 250
-    for name in ("poly_events.csv", "cb_trades.csv"):
-        df = pd.read_csv(w / name, dtype=str)
+    for src, name in (("poly_events.csv.gz", "poly_events.csv"), ("cb_trades.csv", "cb_trades.csv")):
+        df = pd.read_csv(w / src, dtype=str)
         df[df["ts_ms"].astype(np.int64) < cut_ms].to_csv(tmp_path / name, index=False)
     run(
         [str(REPLAY), str(w / "contracts.csv"), str(tmp_path / "poly_events.csv")]

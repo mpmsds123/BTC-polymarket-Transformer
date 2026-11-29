@@ -37,3 +37,21 @@ def test_coinbase_range(tmp_path, monkeypatch) -> None:
     first = next(r for r in rows if int(r["ts_ms"]) // 1000 == DAY0)
     trade_id = (DAY0 - (DAY0 - 86_400)) // 10
     assert int(first["taker_sign"]) == (-1 if trade_id % 2 else 1)  # maker buy -> taker sold
+
+
+def test_condition_id_scan(tmp_path, monkeypatch) -> None:
+    import gzip
+    import json
+
+    cid = "0x" + "ab" * 32
+    day = tmp_path / "2026-11-01"
+    day.mkdir()
+    frames = [
+        {"recv_ts": 1.0, "raw": json.dumps({"event_type": "book", "market": cid, "asset_id": "1"})},
+        {"recv_ts": 2.0, "raw": json.dumps([{"event_type": "book", "market": cid}])},
+        {"recv_ts": 3.0, "event": "connect", "raw": None},
+    ]
+    with gzip.open(day / "BTC_clob.jsonl.gz", "wt") as f:
+        f.write("\n".join(json.dumps(x) for x in frames) + "\n")
+    monkeypatch.setattr(fetch, "POLY", tmp_path)
+    assert fetch.condition_ids() == [cid]

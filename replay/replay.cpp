@@ -5,7 +5,7 @@
 // That is the whole leakage rule; tests/test_pipeline.py checks it by deleting every
 // event at or after a cutoff and requiring identical features up to that cutoff.
 //
-// Usage: replay <contracts.csv> <poly_events.csv> <cb_trades.csv> <out.csv> [last_second]
+// Usage: replay <contracts.csv> <poly_events.csv | -> <cb_trades.csv> <out.csv> [last_second]
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <queue>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -89,21 +90,63 @@ std::vector<Contract> read_contracts(const std::string& path) {
     return out;
 }
 
-std::vector<PolyEvent> read_poly(const std::string& path) {
-    auto in = open_csv(path);
-    std::vector<PolyEvent> out;
-    for (std::string line; std::getline(in, line);) {
-        if (line.empty()) continue;
-        auto c = split(line);
-        out.push_back({std::stoll(c[0]), std::stoll(c[1]), c[2], c[3][0],
-                       c[4].empty() ? '-' : c[4][0], c[5].empty() ? 0.0 : std::stod(c[5]),
-                       c[6].empty() ? 0.0 : std::stod(c[6])});
-    }
-    std::stable_sort(out.begin(), out.end(), [](const PolyEvent& a, const PolyEvent& b) {
-        return a.ts_ms != b.ts_ms ? a.ts_ms < b.ts_ms : a.seq < b.seq;
-    });
-    return out;
+PolyEvent parse_poly(const std::string& line) {
+    auto c = split(line);
+    return {std::stoll(c[0]), std::stoll(c[1]), c[2], c[3][0], c[4].empty() ? '-' : c[4][0],
+            c[5].empty() ? 0.0 : std::stod(c[5]), c[6].empty() ? 0.0 : std::stod(c[6])};
 }
+
+// Streams Polymarket events in (timestamp, seq) order without loading a day into memory.
+// The file is in arrival order, which can trail exchange timestamps by a little; a reorder
+// buffer holds everything read up to kSlackMs past the current sample time. Any event that
+// still arrives after a later one was already applied is counted and reported.
+class PolyStream {
+public:
+    explicit PolyStream(std::istream& in) : in_(in) {
+        std::string header;
+        std::getline(in_, header);
+    }
+
+    // Moves every event with ts < until_ms into `out`, in time order.
+    template <class F>
+    void drain_before(int64_t until_ms, F&& apply) {
+        while (!eof_ && max_read_ts_ < until_ms + kSlackMs) {
+            std::string line;
+            if (!std::getline(in_, line)) {
+                eof_ = true;
+                break;
+            }
+            if (line.empty()) continue;
+            PolyEvent e = parse_poly(line);
+            ++read_;
+            if (e.ts_ms < last_applied_ts_) ++late_;
+            max_read_ts_ = std::max(max_read_ts_, e.ts_ms);
+            heap_.push(std::move(e));
+        }
+        while (!heap_.empty() && heap_.top().ts_ms < until_ms) {
+            last_applied_ts_ = heap_.top().ts_ms;
+            apply(heap_.top());
+            heap_.pop();
+        }
+    }
+
+    size_t read() const { return read_; }
+    size_t late() const { return late_; }
+
+private:
+    struct Later {
+        bool operator()(const PolyEvent& a, const PolyEvent& b) const {
+            return a.ts_ms != b.ts_ms ? a.ts_ms > b.ts_ms : a.seq > b.seq;
+        }
+    };
+    static constexpr int64_t kSlackMs = 30000;
+    std::istream& in_;
+    std::priority_queue<PolyEvent, std::vector<PolyEvent>, Later> heap_;
+    int64_t max_read_ts_ = std::numeric_limits<int64_t>::min() / 2;
+    int64_t last_applied_ts_ = std::numeric_limits<int64_t>::min();
+    bool eof_ = false;
+    size_t read_ = 0, late_ = 0;
+};
 
 std::vector<CbTrade> read_cb(const std::string& path) {
     auto in = open_csv(path);
@@ -204,7 +247,16 @@ int main(int argc, char** argv) {
     const int last_second = argc > 5 ? std::stoi(argv[5]) : 240;
 
     auto contracts = read_contracts(argv[1]);
-    auto poly = read_poly(argv[2]);
+    std::ifstream poly_file;
+    const std::string poly_path = argv[2];  // "-" reads standard input (e.g. from gzip -dc)
+    if (poly_path != "-") {
+        poly_file.open(poly_path);
+        if (!poly_file) {
+            std::cerr << "cannot open " << poly_path << "\n";
+            return 1;
+        }
+    }
+    PolyStream poly(poly_path == "-" ? std::cin : poly_file);
     auto cb = read_cb(argv[3]);
 
     std::vector<Sample> samples;
@@ -226,11 +278,10 @@ int main(int argc, char** argv) {
            "cb_ret_bp,cb_ret_10s_bp,cb_flow_10s,cb_flow_60s,cb_trades_10s,cb_rv_60s_bp\n";
     out.precision(10);
 
-    size_t ip = 0, ic = 0;
+    size_t ic = 0;
     for (const auto& s : samples) {
         // Apply every event strictly before the sample time, in time order.
-        while (ip < poly.size() && poly[ip].ts_ms < s.ts_ms) {
-            const auto& e = poly[ip++];
+        poly.drain_before(s.ts_ms, [&](const PolyEvent& e) {
             if (e.kind == 'R') {
                 books[e.token].reset();
             } else if (e.kind == 'L') {
@@ -238,7 +289,7 @@ int main(int argc, char** argv) {
             } else if (e.kind == 'T') {
                 token_trades[e.token].push_back(e.ts_ms);
             }
-        }
+        });
         while (ic < cb.size() && cb[ic].ts_ms < s.ts_ms) tape.add(cb[ic++]);
         tape.expire(s.ts_ms);
 
@@ -270,7 +321,8 @@ int main(int argc, char** argv) {
             << tape.signed_volume(s.ts_ms - 10000) << ',' << tape.signed_volume(s.ts_ms - 60000)
             << ',' << tape.count(s.ts_ms - 10000) << ',' << tape.realised_vol_bp(s.ts_ms) << '\n';
     }
-    std::cerr << "replayed " << poly.size() << " Polymarket events and " << cb.size()
-              << " Coinbase trades into " << contracts.size() << " contracts\n";
+    std::cerr << "replayed " << poly.read() << " Polymarket events and " << cb.size()
+              << " Coinbase trades into " << contracts.size() << " contracts; "
+              << poly.late() << " events arrived too late to apply in order\n";
     return 0;
 }
