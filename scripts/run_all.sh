@@ -13,8 +13,18 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build -j >/dev/null
 
 python3 -m pipeline.fetch polymarket --start "$START" --end "$END"
+if ! ls data/raw/hf/data/*/BTC_clob.jsonl.gz >/dev/null 2>&1; then
+  echo "No Polymarket files downloaded. Check that HF_TOKEN is set and that the dataset"
+  echo "page shows you have access: https://huggingface.co/datasets/polydata5/polymarket-updown-5m-ws"
+  exit 1
+fi
 python3 -m pipeline.fetch gamma
-python3 -m pipeline.fetch coinbase --start "$START" --end "$END"
+if [ -s data/raw/coinbase_btc_usd.csv ]; then
+  echo "have data/raw/coinbase_btc_usd.csv (delete it to download again)"
+else
+  python3 -m pipeline.fetch coinbase --start "$START" --end "$END"
+fi
+mkdir -p results
 python3 -m pipeline.prepare
 python3 -m pipeline.features
 python3 -m pipeline.evaluate --test-days "$TEST_DAYS" | tee results/run.log
