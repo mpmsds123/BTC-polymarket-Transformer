@@ -8,6 +8,7 @@ Writes data/work/features.csv: one row per contract per second, t = 1 .. last_se
 from __future__ import annotations
 
 import argparse
+import signal
 import subprocess
 from pathlib import Path
 
@@ -32,6 +33,10 @@ def main() -> None:
             print(f"skip {day.name}: missing input")
             continue
         out = day / "features.csv"
+        if out.exists() and out.stat().st_mtime > events.stat().st_mtime:
+            parts.append(pd.read_csv(out))  # already built on an earlier run
+            print(f"{day.name}: {len(parts[-1]) // a.last_second} contracts (kept)")
+            continue
         # The event file stays compressed on disk; gzip streams it into the replay.
         unzip = subprocess.Popen(["gzip", "-dc", str(events)], stdout=subprocess.PIPE)
         subprocess.run(
@@ -40,7 +45,10 @@ def main() -> None:
             check=True,
         )
         unzip.stdout.close()
-        if unzip.wait() != 0:
+        # The replay stops reading after the day's last sample, so gzip may be cut off by a
+        # closed pipe (SIGPIPE); that is expected. Any other gzip failure is a broken file.
+        if unzip.wait() not in (0, -signal.SIGPIPE):
+            out.unlink(missing_ok=True)
             raise SystemExit(f"gzip failed on {events}")
         parts.append(pd.read_csv(out))
         print(f"{day.name}: {len(parts[-1]) // a.last_second} contracts")
