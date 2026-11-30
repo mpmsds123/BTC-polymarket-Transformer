@@ -100,6 +100,28 @@ def fetch_gamma(batch: int = 20) -> None:
     print(f"saved {len(out)} markets")
 
 
+def fetch_gamma_by_date(start: str, end: str, batch: int = 20) -> None:
+    """Every 5-minute window from start to end (UTC) has the slug btc-updown-5m-<start s>,
+    so markets can be looked up directly. Merges into gamma_markets.json."""
+    t0 = int(datetime.fromisoformat(start).replace(tzinfo=timezone.utc).timestamp())
+    t1 = int((datetime.fromisoformat(end) + timedelta(days=1)).replace(tzinfo=timezone.utc)
+             .timestamp())
+    slugs = [f"btc-updown-5m-{t}" for t in range(t0, t1, 300)]
+    path = RAW / "gamma_markets.json"
+    have = {m["conditionId"]: m for m in json.loads(path.read_text())} if path.exists() else {}
+    before = len(have)
+    for i in range(0, len(slugs), batch):
+        params = [("slug", s_) for s_ in slugs[i : i + batch]]
+        params += [("closed", "true"), ("limit", str(batch))]
+        r = requests.get(GAMMA_URL, params=params, timeout=30)
+        r.raise_for_status()
+        for m in r.json():
+            have[m["conditionId"]] = m
+        time.sleep(0.2)
+    path.write_text(json.dumps(list(have.values())))
+    print(f"{len(slugs)} windows looked up; {len(have) - before} new markets, {len(have)} total")
+
+
 # ---------------------------------------------------------------- Coinbase trades
 
 
@@ -135,7 +157,7 @@ def _first_id_at_or_after(session: requests.Session, target_ms: int, latest: int
     return lo
 
 
-def fetch_coinbase(start: str, end: str) -> None:
+def fetch_coinbase(start: str, end: str, name: str = "coinbase_btc_usd") -> None:
     """Pages backwards from the end of the range. If an unfinished file exists (no .done
     marker), it resumes below the oldest trade already saved instead of starting over."""
     t0 = int(datetime.fromisoformat(start).replace(tzinfo=timezone.utc).timestamp() * 1000)
@@ -143,8 +165,8 @@ def fetch_coinbase(start: str, end: str) -> None:
         (datetime.fromisoformat(end) + timedelta(days=1)).replace(tzinfo=timezone.utc).timestamp()
         * 1000
     )
-    dest = RAW / "coinbase_btc_usd.csv"
-    done_marker = RAW / "coinbase_btc_usd.done"
+    dest = RAW / f"{name}.csv"  # pipeline.prepare reads every data/raw/coinbase*.csv
+    done_marker = RAW / f"{name}.done"
     s = requests.Session()
     latest = int(_cb_get(s, None, 1)[0]["trade_id"])
     first = _first_id_at_or_after(s, t0, latest)
@@ -202,15 +224,19 @@ def main() -> None:
         p = sub.add_parser(name)
         p.add_argument("--start", required=True)
         p.add_argument("--end", required=True)
-    sub.add_parser("gamma")
+        if name == "coinbase":
+            p.add_argument("--name", default="coinbase_btc_usd", help="file name, no extension")
+    g = sub.add_parser("gamma")
+    g.add_argument("--start", help="look markets up by date (slug) instead of scanning files")
+    g.add_argument("--end")
     a = ap.parse_args()
     RAW.mkdir(parents=True, exist_ok=True)
     if a.cmd == "polymarket":
         fetch_polymarket(a.start, a.end)
     elif a.cmd == "gamma":
-        fetch_gamma()
+        fetch_gamma_by_date(a.start, a.end) if a.start else fetch_gamma()
     else:
-        fetch_coinbase(a.start, a.end)
+        fetch_coinbase(a.start, a.end, a.name)
 
 
 if __name__ == "__main__":

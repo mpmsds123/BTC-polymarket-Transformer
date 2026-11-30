@@ -21,7 +21,13 @@ WORK = Path("data/work")
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--last-second", type=int, default=240)
+    ap.add_argument("--days", nargs="*", help="only (re)build these day folders")
     a = ap.parse_args()
+    build(a.last_second, set(a.days) if a.days else None)
+
+
+def build(last_second: int = 240, only_days: set[str] | None = None) -> None:
+    a = argparse.Namespace(last_second=last_second)
     if not REPLAY.exists():
         raise SystemExit("build the replay first: cmake -S . -B build && cmake --build build")
     parts = []
@@ -29,13 +35,18 @@ def main() -> None:
         contracts, events, cb = (
             day / n for n in ("contracts.csv", "poly_events.csv.gz", "cb_trades.csv")
         )
+        out = day / "features.csv"
+        # Already built (its raw inputs may since have been deleted to save disk): keep it.
+        if out.exists() and (
+            (only_days is not None and day.name not in only_days)
+            or not events.exists()
+            or out.stat().st_mtime > events.stat().st_mtime
+        ):
+            parts.append(pd.read_csv(out))
+            print(f"{day.name}: {len(parts[-1]) // a.last_second} contracts (kept)")
+            continue
         if not all(f.exists() for f in (contracts, events, cb)):
             print(f"skip {day.name}: missing input")
-            continue
-        out = day / "features.csv"
-        if out.exists() and out.stat().st_mtime > events.stat().st_mtime:
-            parts.append(pd.read_csv(out))  # already built on an earlier run
-            print(f"{day.name}: {len(parts[-1]) // a.last_second} contracts (kept)")
             continue
         # The event file stays compressed on disk; gzip streams it into the replay.
         unzip = subprocess.Popen(["gzip", "-dc", str(events)], stdout=subprocess.PIPE)

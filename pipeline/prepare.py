@@ -202,29 +202,46 @@ def _free_disk_if_needed(done: list[Path]) -> None:
 
 
 def write_coinbase(days: set[str]) -> int:
+    """Every coinbase*.csv download (each covers its own date range) routed into day files."""
     out = DayWriter("cb_trades.csv", ["ts_ms", "price", "size", "taker_sign"])
     n = 0
-    with open(RAW / "coinbase_btc_usd.csv") as f:
-        r = csv.reader(f)
-        next(r)
-        for row in r:
-            ts_s = int(row[0]) / 1000
-            day = _day(ts_s)
-            if day in days:
-                out.row(day, row)
-                n += 1
-            nxt = _day(ts_s + CB_CARRY_S)  # last two minutes also go to the next day
-            if nxt != day and nxt in days:
-                out.row(nxt, row)
+    for path in sorted(RAW.glob("coinbase*.csv")):
+        with open(path) as f:
+            r = csv.reader(f)
+            next(r)
+            for row in r:
+                ts_s = int(row[0]) / 1000
+                day = _day(ts_s)
+                if day in days:
+                    out.row(day, row)
+                    n += 1
+                nxt = _day(ts_s + CB_CARRY_S)  # last two minutes also go to the next day
+                if nxt != day and nxt in days:
+                    out.row(nxt, row)
     out.close()
     return n
 
 
-def main() -> None:
-    if WORK.exists():
+def write_contract_list() -> None:
+    """data/work/contracts.csv: every day folder's contracts, stacked."""
+    with open(WORK / "contracts.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["window_start_s", "up_token", "outcome_up"])
+        for day_file in sorted((WORK / "days").glob("*/contracts.csv")):
+            with open(day_file) as g:
+                r = csv.reader(g)
+                next(r)
+                w.writerows(r)
+
+
+def main(only_days: set[str] | None = None) -> None:
+    """only_days: write just these days' folders and keep the rest of data/work (used by
+    pipeline.batch, which holds two raw days on disk at a time). Default: rebuild everything."""
+    if only_days is None and WORK.exists():
         shutil.rmtree(WORK)
-    WORK.mkdir(parents=True)
+    WORK.mkdir(parents=True, exist_ok=True)
     raw_days = sorted(p.name for p in POLY.iterdir() if p.is_dir())
+    keep = set(raw_days) if only_days is None else set(only_days) & set(raw_days)
     contracts = load_contracts()
     windows = sorted(c["window_start_s"] for c in contracts.values())
     chain = chainlink_outcomes(windows)
@@ -239,24 +256,22 @@ def main() -> None:
                 dropped += 1
                 continue
         outcome = g if g is not None else k
-        if outcome is None or _day(c["window_start_s"]) not in raw_days:
+        if outcome is None or _day(c["window_start_s"]) not in keep:
             continue
         rows.append((c["window_start_s"], c["up_token"], outcome))
 
     token_day = {tok: (i + 1, _day(ws)) for i, (ws, tok, _) in enumerate(rows)}
     per_day = DayWriter("contracts.csv", ["window_start_s", "up_token", "outcome_up"])
-    with open(WORK / "contracts.csv", "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["window_start_s", "up_token", "outcome_up"])
-        for ws, tok, outcome in rows:
-            tid, day = token_day[tok]
-            w.writerow([ws, tid, outcome])
-            per_day.row(day, [ws, tid, outcome])
+    for ws, tok, outcome in rows:
+        tid, day = token_day[tok]
+        per_day.row(day, [ws, tid, outcome])
     per_day.close()
+    write_contract_list()
     n = write_events(token_day)
     n_cb = write_coinbase({day for _, day in token_day.values()})
 
-    print(f"days: {raw_days[0]} .. {raw_days[-1]} ({len(raw_days)})" if raw_days else "no days")
+    shown = sorted(keep)
+    print(f"days: {shown[0]} .. {shown[-1]} ({len(shown)})" if shown else "no days")
     print(f"contracts with an outcome: {len(rows)}")
     if checked:
         print(

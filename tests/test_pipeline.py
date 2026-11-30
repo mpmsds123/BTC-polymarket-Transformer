@@ -129,3 +129,21 @@ def test_backtest_fee_and_pnl(world: Path) -> None:
     assert np.isclose(t["pnl"].iloc[0], 50 * (1 - 0.7) - fee)
     run([sys.executable, "-m", "pipeline.backtest", "--test-days", "2"], world)
     assert (world / "results/backtest_summary.json").exists()
+
+
+def test_batch_matches_full_run(world: Path, tmp_path: Path) -> None:
+    """Building one day at a time, deleting raw days as it goes, gives the same rows."""
+    import shutil as sh
+
+    copy = tmp_path / "w"
+    sh.copytree(world / "data" / "raw", copy / "data" / "raw")
+    days = sorted(p.name for p in (copy / "data/raw/hf/data").iterdir())
+    run([sys.executable, "-m", "pipeline.batch", "--start", days[0], "--end", days[-1],
+         "--no-download"], copy)
+    full = pd.read_csv(world / "data/work/features.csv")
+    batch = pd.read_csv(copy / "data/work/features.csv")
+    pd.testing.assert_frame_equal(
+        full.sort_values(["window_start_s", "t"]).reset_index(drop=True),
+        batch.sort_values(["window_start_s", "t"]).reset_index(drop=True),
+    )
+    assert not (copy / "data/raw/hf/data" / days[0]).exists()  # finished raw days removed
