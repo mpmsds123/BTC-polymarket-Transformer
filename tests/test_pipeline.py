@@ -116,3 +116,16 @@ def test_transformer_runs(world: Path) -> None:
     assert np.isclose(table.loc["market", "log_loss"], base.loc["market", "log_loss"])
     manifest = json.loads((world / "models/manifest.json").read_text())
     assert len(manifest["features_csv_sha256"]) == 64
+
+
+def test_backtest_fee_and_pnl(world: Path) -> None:
+    from pipeline.backtest import trades
+
+    # One contract that settles Up; model 0.9, ask 0.7 with 50 shown, bid 0.68.
+    t = trades(np.array([0.9]), np.array([0.7]), np.array([50.0]), np.array([0.68]),
+               np.array([50.0]), np.array([1]), threshold=0.0, max_shares=100, rate=0.05)
+    assert list(t["side"]) == ["Up"] and t["shares"].iloc[0] == 50  # capped by size shown
+    fee = 50 * 0.05 * 0.7 * 0.3
+    assert np.isclose(t["pnl"].iloc[0], 50 * (1 - 0.7) - fee)
+    run([sys.executable, "-m", "pipeline.backtest", "--test-days", "2"], world)
+    assert (world / "results/backtest_summary.json").exists()
