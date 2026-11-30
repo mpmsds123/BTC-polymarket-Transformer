@@ -100,3 +100,19 @@ def test_evaluation_runs(world: Path) -> None:
     summary = json.loads((world / "results/summary.json").read_text())
     gap = summary["log_loss_gaps"]["book + CB vs market"]
     assert gap["hi95"] < 0  # built-in lag: fresh Coinbase prices must help here
+
+
+def test_transformer_runs(world: Path) -> None:
+    pytest.importorskip("torch")
+    out = run(
+        [sys.executable, "-m", "pipeline.transformer", "--test-days", "2", "--seeds", "2",
+         "--epochs", "40", "--patience", "10"],
+        world,
+    )
+    assert "transformer: book + CB" in out
+    table = pd.read_csv(world / "results/transformer.csv").set_index("model")
+    # Same test contracts as pipeline.evaluate: the market row must match exactly.
+    base = pd.read_csv(world / "results/results.csv").set_index("model")
+    assert np.isclose(table.loc["market", "log_loss"], base.loc["market", "log_loss"])
+    manifest = json.loads((world / "models/manifest.json").read_text())
+    assert len(manifest["features_csv_sha256"]) == 64
