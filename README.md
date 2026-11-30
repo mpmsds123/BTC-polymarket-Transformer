@@ -51,6 +51,28 @@ What it shows:
 
 The result covers contracts whose book is still two-sided one minute before expiry.
 
+## Does it make money? (backtest)
+
+Decide at t = 235 s with the logistic book + Coinbase model; fill 5 s later at t = 240 s
+against the quotes then standing (buy Up at the ask, or Down at 1 − bid), up to 100 shares or
+the size shown, whichever is smaller; hold to expiry. Trade only when expected value per share
+beats the taker fee. Fee = shares × 0.05 × p × (1 − p), the rate in each market's own fee
+schedule. Test days November 26–27: 302 contracts with a two-sided book at t = 235 s.
+
+| Minimum expected edge per share | Trades | Win rate | Avg price | Cost | P&L | Return on cost | P&L 95% interval |
+|---|---|---|---|---|---|---|---|
+| > fee | 253 | 45.1% | $0.42 | $8,630 | +$617 | +7.1% | −$218 to +$1,426 |
+| > fee + 2¢ | 164 | 50.0% | $0.43 | $5,602 | +$868 | +15.5% | +$77 to +$1,662 |
+| > fee + 5¢ | 102 | 52.9% | $0.45 | $3,418 | +$598 | +17.5% | −$75 to +$1,345 |
+
+| Reading | Basis |
+|---|---|
+| Profitable after the spread and fees in every row | P&L positive at all three thresholds |
+| Not yet conclusive | Two of three intervals include zero; only two test days |
+| Not shown: queue position, slippage beyond the shown size, impact of our own orders | Fills assume the shown quote is still there 5 s later, up to its displayed size |
+
+Interval: 2,000 bootstrap resamples of the trades.
+
 ## Pipeline
 
 ```text
@@ -111,10 +133,12 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu   # for the t
 export HF_TOKEN=...            # after accepting the dataset's terms on Hugging Face
 scripts/run_all.sh 2026-11-21 2026-11-27 2    # start, end, number of test days
 python -m pipeline.transformer --test-days 2
+python -m pipeline.backtest --test-days 2
 ```
 
 Results land in `results/results.csv`, `results/summary.json`, `results/run.log`,
-`results/transformer.csv` and `results/transformer_summary.json`.
+`results/transformer.csv`, `results/transformer_summary.json`, `results/backtest.csv`
+and `results/backtest_summary.json`.
 
 ## Tests
 
@@ -131,6 +155,7 @@ python -m pytest
 | `test_contracts_and_outcome_check` | Gamma and Chainlink outcomes agree; the Down token is filtered out |
 | `test_coinbase_range` | The downloader returns every trade in range exactly once, with the taker's side |
 | `test_evaluation_runs` | End-to-end run; on a market built with a 15 s lag, Coinbase data must help |
+| `test_backtest_fee_and_pnl` | Fee formula, size cap and P&L on a hand-checked trade |
 | `test_transformer_runs` | Transformer scores the same test contracts as the baselines and writes its manifest |
 
 The synthetic market exists only to test the code; it says nothing about real markets.
