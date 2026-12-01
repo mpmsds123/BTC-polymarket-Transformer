@@ -211,10 +211,65 @@ def _free_disk_if_needed(done: list[Path]) -> None:
             print(f"  low disk: deleted processed raw file {old.parent.name}/{old.name}")
 
 
+CB_DAYS = RAW / "cb_days"
+
+
+def split_coinbase() -> None:
+    """One pass over every Coinbase download into data/raw/cb_days/<day>.csv (each day also
+    holding the previous day's last two minutes), so a one-day build reads one small file.
+    Skipped when the split is newer than every download."""
+    sources = sorted(RAW.glob("coinbase*.csv"))
+    marker = CB_DAYS / ".built"
+    if marker.exists() and all(p.stat().st_mtime < marker.stat().st_mtime for p in sources):
+        return
+    if CB_DAYS.exists():
+        shutil.rmtree(CB_DAYS)
+    CB_DAYS.mkdir(parents=True)
+    handles: dict[str, tuple] = {}
+
+    def put(day: str, row: list[str]) -> None:
+        if day not in handles:
+            f = open(CB_DAYS / f"{day}.csv", "w", newline="")
+            w = csv.writer(f)
+            w.writerow(["ts_ms", "price", "size", "taker_sign"])
+            handles[day] = (f, w)
+        handles[day][1].writerow(row)
+
+    for path in sources:
+        with open(path) as f:
+            r = csv.reader(f)
+            next(r)
+            for row in r:
+                ts_s = int(row[0]) / 1000
+                day = _day(ts_s)
+                put(day, row)
+                nxt = _day(ts_s + CB_CARRY_S)
+                if nxt != day:
+                    put(nxt, row)
+    for f, _ in handles.values():
+        f.close()
+    marker.touch()
+    print(f"split Coinbase trades into {len(handles)} day files")
+
+
 def write_coinbase(days: set[str]) -> int:
     """Every coinbase*.csv download (each covers its own date range) routed into day files."""
     out = DayWriter("cb_trades.csv", ["ts_ms", "price", "size", "taker_sign"])
     n = 0
+    if (CB_DAYS / ".built").exists():  # pre-split by pipeline.batch: read only these days
+        for day in sorted(days):
+            path = CB_DAYS / f"{day}.csv"
+            if not path.exists():
+                continue
+            with open(path) as f:
+                r = csv.reader(f)
+                next(r)
+                for row in r:
+                    out.row(day, row)
+                    if _day(int(row[0]) / 1000) == day:
+                        n += 1
+        out.close()
+        return n
     for path in sorted(RAW.glob("coinbase*.csv")):
         with open(path) as f:
             r = csv.reader(f)

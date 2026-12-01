@@ -33,6 +33,7 @@ def main() -> None:
     ap.add_argument("--no-download", action="store_true", help="use raw files already on disk")
     a = ap.parse_args()
 
+    prepare.split_coinbase()  # one pass, so each day below reads only its own trades
     for day in days(a.start, a.end):
         folder = prepare.WORK / "days" / day
         if (folder / "features.csv").exists():
