@@ -7,47 +7,44 @@ order book already states a probability. This project asks one question:
 > Do Coinbase BTC-USD trades, seen up to that moment, make the probability more accurate
 > than the Polymarket book alone?
 
-**Answer: yes.** On 264 later contracts the models never saw, adding Coinbase trades cut log
-loss by 0.049 against the market's own price (95% interval −0.080 to −0.019).
+**Answer: yes.** On 935 contracts from 7 later days the models never saw, adding Coinbase
+trades cut log loss by 0.031 against the market's own price (95% interval −0.047 to −0.013).
 
 ## Result
 
-Data: November 21–27, 2026 (7 days). Train on November 21–25 (the transformer holds out
-November 25 for early stopping), test on November 26–27.
+Data: October 31 – November 29, 2026 (30 days). Train on October 31 – November 22 (the
+transformer holds out November 22 for early stopping), test on November 23–29.
 Scored at t = 240 s, 60 s before expiry.
 
 | Model | Log loss | Brier | AUC |
 |---|---|---|---|
-| Market (Up-token midpoint) | 0.3104 | 0.0940 | 0.9408 |
-| Logistic: book | 0.3194 | 0.0980 | 0.9372 |
-| Logistic: book + Coinbase | **0.2611** | **0.0755** | 0.9602 |
-| Transformer: book | 0.3154 | 0.0968 | 0.9414 |
-| Transformer: book + Coinbase | **0.2605** | **0.0754** | 0.9592 |
+| Market (Up-token midpoint) | 0.2885 | 0.0888 | 0.9501 |
+| Logistic: book | 0.2871 | 0.0890 | 0.9497 |
+| Logistic: book + Coinbase | **0.2577** | **0.0773** | **0.9599** |
+| Transformer: book | 0.2817 | 0.0868 | 0.9524 |
+| Transformer: book + Coinbase | 0.2622 | 0.0792 | 0.9598 |
 
-Log-loss gap (negative = first model better), 95% paired-bootstrap interval over the 264 test
+Log-loss gap (negative = first model better), 95% paired-bootstrap interval over the 935 test
 contracts:
 
 | Comparison | Gap | 95% interval |
 |---|---|---|
-| Logistic book + Coinbase vs market | −0.049 | −0.080 to −0.019 |
-| Logistic book + Coinbase vs logistic book | −0.058 | −0.091 to −0.026 |
-| Transformer book + Coinbase vs market | −0.050 | −0.077 to −0.022 |
-| Transformer book + Coinbase vs transformer book | −0.055 | −0.087 to −0.023 |
-| Transformer book + Coinbase vs logistic book + Coinbase | −0.001 | −0.018 to +0.017 |
-
-What it shows:
+| Logistic book + Coinbase vs market | −0.031 | −0.047 to −0.013 |
+| Logistic book + Coinbase vs logistic book | −0.029 | −0.045 to −0.012 |
+| Transformer book + Coinbase vs market | −0.026 | −0.043 to −0.010 |
+| Transformer book + Coinbase vs transformer book | −0.020 | −0.034 to −0.005 |
+| Transformer book + Coinbase vs logistic book + Coinbase | +0.004 | −0.007 to +0.015 |
 
 | Finding | Evidence |
 |---|---|
-| Coinbase trades carry information the Polymarket book has not priced in yet | Both model families improve on the market only when Coinbase fields are added |
+| Coinbase trades carry information the Polymarket book has not priced in yet | Both model families beat the market only once Coinbase fields are added; every interval excludes zero |
 | The gain is in the current state, not the path | The transformer reads all 48 five-second steps and ties the logistic model that sees only the cutoff second |
+| The result held when the data grew from 7 to 30 days | The first 7-day run (264 test contracts) gave −0.049 against the market; see CHANGELOG |
 
 | Scope | Count |
 |---|---|
-| Contracts in the 7 days | 2,017 |
-| Dropped: Gamma outcome disagrees with the Chainlink rule | 141 |
-| Dropped: Up book one-sided at t = 240 s (no midpoint to compare against) | 957 |
-| Scored (train 654, test 264) | 918 |
+| Contracts with a settled outcome (Gamma and the Chainlink rule agree) | 7,927 |
+| Scored: Up book two-sided at t = 240 s (train 2,842, test 935) | 3,777 |
 
 The result covers contracts whose book is still two-sided one minute before expiry.
 
@@ -57,18 +54,19 @@ Decide at t = 235 s with the logistic book + Coinbase model; fill 5 s later at t
 against the quotes then standing (buy Up at the ask, or Down at 1 − bid), up to 100 shares or
 the size shown, whichever is smaller; hold to expiry. Trade only when expected value per share
 beats the taker fee. Fee = shares × 0.05 × p × (1 − p), the rate in each market's own fee
-schedule. Test days November 26–27: 302 contracts with a two-sided book at t = 235 s.
+schedule. Test days November 23–29: 1,048 contracts with a two-sided book at t = 235 s.
 
 | Minimum expected edge per share | Trades | Win rate | Avg price | Cost | P&L | Return on cost | P&L 95% interval |
 |---|---|---|---|---|---|---|---|
-| > fee | 253 | 45.1% | $0.42 | $8,630 | +$617 | +7.1% | −$218 to +$1,426 |
-| > fee + 2¢ | 164 | 50.0% | $0.43 | $5,602 | +$868 | +15.5% | +$77 to +$1,662 |
-| > fee + 5¢ | 102 | 52.9% | $0.45 | $3,418 | +$598 | +17.5% | −$75 to +$1,345 |
+| > fee | 868 | 46.2% | $0.44 | $30,475 | +$1,230 | +4.0% | −$187 to +$2,532 |
+| > fee + 2¢ | 553 | 48.1% | $0.45 | $18,531 | +$1,311 | +7.1% | +$67 to +$2,629 |
+| > fee + 5¢ | 356 | 47.8% | $0.44 | $11,080 | +$996 | +9.0% | −$32 to +$2,089 |
 
 | Reading | Basis |
 |---|---|
 | Profitable after the spread and fees in every row | P&L positive at all three thresholds |
-| Not yet conclusive | Two of three intervals include zero; only two test days |
+| Not conclusive | Two of three intervals include zero; the one that excludes it is the best of three thresholds tried |
+| Without the fee every interval excludes zero | Same trades rule, fee set to 0: +$1,617 / +$1,500 / +$1,281 |
 | Not shown: queue position, slippage beyond the shown size, impact of our own orders | Fills assume the shown quote is still there 5 s later, up to its displayed size |
 
 Interval: 2,000 bootstrap resamples of the trades.
@@ -130,10 +128,13 @@ over test contracts.
 ```bash
 pip install -r requirements.txt
 pip install torch --index-url https://download.pytorch.org/whl/cpu   # for the transformer
-export HF_TOKEN=...            # after accepting the dataset's terms on Hugging Face
-scripts/run_all.sh 2026-11-21 2026-11-27 2    # start, end, number of test days
-python -m pipeline.transformer --test-days 2
-python -m pipeline.backtest --test-days 2
+hf auth login                  # after accepting the dataset's terms on Hugging Face
+python -m pipeline.fetch gamma --start 2026-10-30 --end 2026-11-29
+python -m pipeline.fetch coinbase --start 2026-10-30 --end 2026-11-29
+python -m pipeline.batch --start 2026-10-31 --end 2026-11-29   # one day at a time; ~25 GB disk
+python -m pipeline.evaluate --test-days 7
+python -m pipeline.transformer --test-days 7
+python -m pipeline.backtest --test-days 7
 ```
 
 Results land in `results/results.csv`, `results/summary.json`, `results/run.log`,
@@ -155,6 +156,7 @@ python -m pytest
 | `test_contracts_and_outcome_check` | Gamma and Chainlink outcomes agree; the Down token is filtered out |
 | `test_coinbase_range` | The downloader returns every trade in range exactly once, with the taker's side |
 | `test_evaluation_runs` | End-to-end run; on a market built with a 15 s lag, Coinbase data must help |
+| `test_batch_matches_full_run` | Building one day at a time, deleting raw days as it goes, gives the same feature rows as one full run |
 | `test_backtest_fee_and_pnl` | Fee formula, size cap and P&L on a hand-checked trade |
 | `test_transformer_runs` | Transformer scores the same test contracts as the baselines and writes its manifest |
 
