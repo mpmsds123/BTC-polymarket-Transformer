@@ -147,3 +147,14 @@ def test_batch_matches_full_run(world: Path, tmp_path: Path) -> None:
         batch.sort_values(["window_start_s", "t"]).reset_index(drop=True),
     )
     assert not (copy / "data/raw/hf/data" / days[0]).exists()  # finished raw days removed
+
+
+def test_walkforward_runs(world: Path) -> None:
+    run([sys.executable, "-m", "pipeline.walkforward", "--first-train-days", "3",
+         "--step-days", "1"], world)
+    s = json.loads((world / "results/walkforward_summary.json").read_text())
+    assert s["test_days"] == 3 and s["weeks"] == 3  # days 4-6 each tested once
+    lo, hi = s["pnl_day_bootstrap_95"]
+    assert lo <= s["pnl"] <= hi
+    # Built-in 15 s lag in the synthetic market: the model must beat the market price.
+    assert s["log_loss_gap_day_bootstrap_95"][1] < 0
