@@ -158,3 +158,10 @@ def test_walkforward_runs(world: Path) -> None:
     assert lo <= s["pnl"] <= hi
     # Built-in 15 s lag in the synthetic market: the model must beat the market price.
     assert s["log_loss_gap_day_bootstrap_95"][1] < 0
+
+
+def test_keepalive_frames_are_skipped() -> None:
+    from pipeline.prepare import _payload
+
+    assert _payload("PONG") is None
+    assert _payload('{"event_type": "book"}') == {"event_type": "book"}

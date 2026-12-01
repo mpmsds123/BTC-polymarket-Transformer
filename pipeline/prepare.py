@@ -83,7 +83,9 @@ def chainlink_outcomes(windows: list[int]) -> dict[int, int]:
                 raw = loads(line).get("raw")
                 if not raw:
                     continue
-                msg = loads(raw)
+                msg = _payload(raw)
+                if not isinstance(msg, dict):
+                    continue
                 topic = msg.get("topic")
                 target = (
                     spot
@@ -139,6 +141,14 @@ class DayWriter:
             fh.close()
 
 
+def _payload(raw):
+    """A captured websocket frame; keep-alive frames (e.g. plain "PONG") are not JSON."""
+    try:
+        return loads(raw)
+    except ValueError:
+        return None
+
+
 def _day(ts_s: float) -> str:
     return datetime.fromtimestamp(ts_s, tz=timezone.utc).date().isoformat()
 
@@ -155,7 +165,7 @@ def write_events(token_day: dict[str, tuple[int, str]]) -> int:
                 raw = loads(line).get("raw")
                 if not raw:
                     continue
-                msg = loads(raw)
+                msg = _payload(raw)
                 for m in msg if isinstance(msg, list) else [msg]:
                     if not isinstance(m, dict) or m.get("timestamp") is None:
                         continue
