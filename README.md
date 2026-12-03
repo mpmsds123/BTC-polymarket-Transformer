@@ -7,10 +7,14 @@ order book already states a probability. This project asks one question:
 > Do Coinbase BTC-USD trades, seen up to that moment, make the probability more accurate
 > than the Polymarket book alone?
 
-**Answer: yes.** On 935 contracts from 7 later days the models never saw, adding Coinbase
-trades cut log loss by 0.031 against the market's own price (95% interval −0.047 to −0.013).
+**Answer: yes, and it trades profitably after fees.** In a walk-forward test over 66 days
+(September 21 – November 29, 2026), each week scored only by a model trained on the days
+before it, adding Coinbase trades cut log loss by 0.022 against the market's own price
+(95% day-bootstrap interval −0.027 to −0.018). One fixed trading rule made +$7,690 on $273,869
+traded (+2.8%) after Polymarket's taker fee, with a 95% interval of +$3,539 to +$11,620 and
+9 of 10 weeks profitable.
 
-## Result
+## Result (single split, 30 days)
 
 Data: October 31 – November 29, 2026 (30 days). Train on October 31 – November 22 (the
 transformer holds out November 22 for early stopping), test on November 23–29.
@@ -65,11 +69,45 @@ schedule. Test days November 23–29: 1,048 contracts with a two-sided book at t
 | Reading | Basis |
 |---|---|
 | Profitable after the spread and fees in every row | P&L positive at all three thresholds |
-| Not conclusive | Two of three intervals include zero; the one that excludes it is the best of three thresholds tried |
+| Not conclusive on 7 test days | Two of three intervals include zero; the one that excludes it is the best of three thresholds tried. The walk-forward test below settles it |
 | Without the fee every interval excludes zero | Same trades rule, fee set to 0: +$1,617 / +$1,500 / +$1,281 |
 | Not shown: queue position, slippage beyond the shown size, impact of our own orders | Fills assume the shown quote is still there 5 s later, up to its displayed size |
 
 Interval: 2,000 bootstrap resamples of the trades.
+
+## Walk-forward test (66 test days)
+
+One rule, fixed before the run: trade when expected value per share beats the fee; decide at
+t = 235 s, fill at t = 240 s, up to 100 shares or the size shown; hold to expiry. Data:
+August 21 – November 29, 2026 (August 23 – September 8 missing in the source). Train on the
+first 14 days, test the next 7, add those 7 to training, repeat. Every test day is scored by
+a model that never saw it.
+
+| Measure | Value |
+|---|---|
+| Test days / trades | 66 / 7,342 |
+| P&L after fee | +$7,690 on $273,869 traded (+2.8%) |
+| P&L 95% interval (resample whole days) | +$3,539 to +$11,620 |
+| t-statistic per trade | 3.58 |
+| Profitable weeks | 9 of 10 |
+| Log-loss gap vs market, 8,397 scored contracts | −0.022 (95% interval −0.027 to −0.018) |
+
+| Week starting | Training days | Trades | P&L |
+|---|---|---|---|
+| Sep 21 | 14 | 837 | +$1,000 |
+| Sep 28 | 21 | 777 | +$515 |
+| Oct 5 | 28 | 785 | +$1,600 |
+| Oct 12 | 35 | 688 | +$831 |
+| Oct 20 | 42 | 791 | +$441 |
+| Oct 27 | 49 | 746 | −$308 |
+| Nov 6 | 56 | 806 | +$804 |
+| Nov 13 | 63 | 738 | +$1,208 |
+| Nov 20 | 70 | 797 | +$890 |
+| Nov 27 (3 days) | 77 | 377 | +$708 |
+
+Resampling whole days, not trades, keeps the interval honest when trades on the same day move
+together. Fills carry the same assumption as the backtest above. Files:
+`results/walkforward_summary.json`, `results/walkforward_weeks.csv`.
 
 ## Pipeline
 
