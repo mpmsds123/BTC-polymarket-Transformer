@@ -30,7 +30,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from pipeline.backtest import FILL_SECOND, trades
-from pipeline.evaluate import BOOK, COINBASE, WORK, load, per_contract_log_loss
+from pipeline.evaluate import BOOK, COINBASE, WORK, load, read_features, per_contract_log_loss
 
 OUT = Path("results")
 COLS = BOOK + COINBASE
@@ -71,7 +71,7 @@ def main() -> None:
 
     decide = load(FILL_SECOND - a.delay)  # decision rows: two-sided book at t = 235 s
     score = load(FILL_SECOND)  # forecast rows: two-sided book at t = 240 s
-    raw = pd.read_csv(WORK / "features.csv")
+    raw = read_features({FILL_SECOND})
     fill = raw[raw["t"] == FILL_SECOND].set_index("window_start_s")
     days = sorted(decide["day"].unique())
     if len(days) <= a.first_train_days:

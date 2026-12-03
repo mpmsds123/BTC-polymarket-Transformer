@@ -28,6 +28,7 @@ import torch
 from torch import nn
 
 from pipeline.evaluate import (
+    read_features,
     BOOK,
     COINBASE,
     EPS,
@@ -184,7 +185,7 @@ def main() -> None:
         m.fit(fit[cols], fit["outcome_up"])
         preds[name] = m.predict_proba(te[cols])[:, 1]
 
-    raw = pd.read_csv(WORK / "features.csv")
+    raw = read_features(lambda t: (t % STEP == 0) & (t <= a.cutoff))
     seq = sequences(raw, f["window_start_s"].to_numpy(), a.cutoff)
     args = (w["tr"], w["va"], w["te"], y, mkt, steps, a.seeds, a.epochs, a.patience)
     preds["transformer: book"], _, _ = run_variant(seq, SEQ_BOOK, *args)

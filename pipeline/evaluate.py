@@ -43,9 +43,18 @@ COINBASE = [
 ]
 
 
+def read_features(keep_t) -> pd.DataFrame:
+    """Rows of data/work/features.csv whose second t passes `keep_t` (a set of seconds or a
+    function of the t column), read in chunks so the full table never sits in memory."""
+    parts = []
+    for chunk in pd.read_csv(WORK / "features.csv", chunksize=500_000):
+        mask = chunk["t"].isin(keep_t) if isinstance(keep_t, (set, list)) else keep_t(chunk["t"])
+        parts.append(chunk[mask])
+    return pd.concat(parts, ignore_index=True)
+
+
 def load(cutoff: int) -> pd.DataFrame:
-    f = pd.read_csv(WORK / "features.csv")
-    f = f[f["t"] == cutoff].copy()
+    f = read_features({cutoff})
     f = f.dropna(subset=["poly_mid", "cb_ret_bp"])
     p = f["poly_mid"].clip(EPS, 1 - EPS)
     f["p_market"] = p

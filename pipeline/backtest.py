@@ -29,7 +29,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from pipeline.evaluate import BOOK, COINBASE, WORK, load
+from pipeline.evaluate import BOOK, COINBASE, WORK, load, read_features
 
 OUT = Path("results")
 FILL_SECOND = 240
@@ -98,7 +98,7 @@ def main() -> None:
     model.fit(train[cols], train["outcome_up"])
     q = model.predict_proba(test[cols])[:, 1]
 
-    raw = pd.read_csv(WORK / "features.csv")
+    raw = read_features({FILL_SECOND})
     fill = raw[raw["t"] == FILL_SECOND].set_index("window_start_s")
     fill = fill.reindex(test["window_start_s"].to_numpy())
     quotes = dict(

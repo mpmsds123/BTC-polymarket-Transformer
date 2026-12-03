@@ -8,6 +8,7 @@ Writes data/work/features.csv: one row per contract per second, t = 1 .. last_se
 from __future__ import annotations
 
 import argparse
+import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -42,8 +43,8 @@ def build(last_second: int = 240, only_days: set[str] | None = None) -> None:
             or not events.exists()
             or out.stat().st_mtime > events.stat().st_mtime
         ):
-            parts.append(pd.read_csv(out))
-            print(f"{day.name}: {len(parts[-1]) // a.last_second} contracts (kept)")
+            parts.append(out)
+            print(f"{day.name}: {_rows(out) // a.last_second} contracts (kept)")
             continue
         if not all(f.exists() for f in (contracts, events, cb)):
             print(f"skip {day.name}: missing input")
@@ -61,9 +62,21 @@ def build(last_second: int = 240, only_days: set[str] | None = None) -> None:
         if unzip.wait() not in (0, -signal.SIGPIPE):
             out.unlink(missing_ok=True)
             raise SystemExit(f"gzip failed on {events}")
-        parts.append(pd.read_csv(out))
-        print(f"{day.name}: {len(parts[-1]) // a.last_second} contracts")
-    pd.concat(parts).to_csv(WORK / "features.csv", index=False)
+        parts.append(out)
+        print(f"{day.name}: {_rows(out) // a.last_second} contracts")
+    # Stack the day files as text: the full table (millions of rows) never sits in memory.
+    with open(WORK / "features.csv", "w") as dst:
+        for i, part in enumerate(parts):
+            with open(part) as src:
+                header = src.readline()
+                if i == 0:
+                    dst.write(header)
+                shutil.copyfileobj(src, dst)
+
+
+def _rows(path) -> int:
+    with open(path) as f:
+        return sum(1 for _ in f) - 1
 
 
 if __name__ == "__main__":
